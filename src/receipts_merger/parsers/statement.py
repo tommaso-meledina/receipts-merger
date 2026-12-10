@@ -1,8 +1,10 @@
 import hashlib
+import re
 
 from receipts_merger.config import ParsingConfig
-from receipts_merger.models import ExtractedDocument, SourceSpan, StatementRow
+from receipts_merger.models import ExtractedDocument, Money, SourceSpan, StatementRow
 from receipts_merger.parsers.common import (
+    DateMatch,
     TextLine,
     find_date,
     find_money,
@@ -10,15 +12,26 @@ from receipts_merger.parsers.common import (
     lines_from_page,
 )
 
+LEADING_DAY = re.compile(r"^\s*(?P<day>\d{1,2})(?=\s)")
+
 
 def parse_statement(
     extracted: ExtractedDocument, config: ParsingConfig
 ) -> tuple[StatementRow, ...]:
     rows: list[StatementRow] = []
-    for page in extracted.pages:
-        lines = lines_from_page(page)
+    pages = tuple((page, lines_from_page(page)) for page in extracted.pages)
+    statement_year = _statement_year(
+        tuple(line for _, lines in pages for line in lines),
+        config.day_first,
+    )
+    for page, lines in pages:
         for line_index, line in enumerate(lines):
-            date_match = find_date(line.text, config.day_first)
+            date_match = _transaction_date(
+                lines,
+                line_index,
+                config.day_first,
+                statement_year,
+            )
             money_matches = find_money(line.text, config.default_statement_currency)
             if date_match is None or date_match.start > 4 or not money_matches:
                 continue
@@ -45,9 +58,12 @@ def parse_statement(
             billed_amount = money_matches[-1].money
             original_amount = money_matches[0].money if len(money_matches) > 1 else None
             continuation_lines = _continuation_lines(
-                lines[line_index + 1 : line_index + 3],
+                lines,
+                line_index + 1,
                 config.day_first,
+                statement_year,
             )
+            original_amount = original_amount or _original_amount(continuation_lines)
             if original_amount and (
                 original_currency := _following_currency(
                     continuation_lines,
@@ -76,6 +92,43 @@ def parse_statement(
     return tuple(rows)
 
 
+def _statement_year(lines: tuple[TextLine, ...], day_first: bool) -> int | None:
+    for line in lines:
+        if match := find_date(line.text, day_first):
+            return match.value.year
+    return None
+
+
+def _transaction_date(
+    lines: tuple[TextLine, ...],
+    line_index: int,
+    day_first: bool,
+    default_year: int | None,
+) -> DateMatch | None:
+    line = lines[line_index]
+    if match := find_date(line.text, day_first, default_year):
+        return match
+    if default_year is None or line_index + 1 >= len(lines):
+        return None
+    day_match = LEADING_DAY.match(line.text)
+    if not day_match:
+        return None
+    combined = f"{day_match.group('day')} {lines[line_index + 1].text}"
+    match = find_date(combined, day_first, default_year)
+    if match is None or match.start != 0:
+        return None
+    return DateMatch(match.value, day_match.start(), day_match.end())
+
+
+def _original_amount(lines: tuple[TextLine, ...]) -> Money | None:
+    for line in lines:
+        if "original" not in line.text.casefold():
+            continue
+        if matches := find_money(line.text):
+            return matches[0].money
+    return None
+
+
 def _following_currency(
     lines: tuple[TextLine, ...],
     default_currency: str,
@@ -89,13 +142,15 @@ def _following_currency(
 
 def _continuation_lines(
     lines: tuple[TextLine, ...],
+    start: int,
     day_first: bool,
+    default_year: int | None,
 ) -> tuple[TextLine, ...]:
     continuation: list[TextLine] = []
-    for line in lines:
-        if find_date(line.text, day_first):
+    for line_index in range(start, len(lines)):
+        if _transaction_date(lines, line_index, day_first, default_year):
             break
-        continuation.append(line)
+        continuation.append(lines[line_index])
     return tuple(continuation)
 
 

@@ -21,6 +21,16 @@ def test_parse_localized_money() -> None:
     assert numeric_date == ()
 
 
+def test_parse_mixed_case_multi_word_currency_label() -> None:
+    prefixed = find_money("Dollari Statunitensi 12,34")
+    suffixed = find_money("12,34 Dollari Statunitensi")
+
+    assert prefixed[0].money.currency == "USD"
+    assert prefixed[0].money.amount == Decimal("12.34")
+    assert suffixed[0].money.currency == "USD"
+    assert suffixed[0].money.amount == Decimal("12.34")
+
+
 def test_parse_date_order() -> None:
     assert parse_date("06/07/2026", day_first=True) == date(2026, 7, 6)
     assert parse_date("06/07/2026", day_first=False) == date(2026, 6, 7)
@@ -144,3 +154,44 @@ def test_parse_original_currency_from_following_line() -> None:
     assert rows[0].original_amount.amount == Decimal("12.34")
     assert rows[0].billed_amount.currency == "EUR"
     assert len(rows[0].redaction_boxes) == 11
+
+
+def test_parse_account_activity_row_with_localized_short_date() -> None:
+    extracted = extracted_document(
+        (
+            "10/12/26 American Express Account Activity",
+            "3 dic FLOUR BAKERY CAFE CAMBRIDGE 20,54 €",
+            "FOREIGN TRANSACTION DETAILS",
+            "Original Amount 21.65 Dollari Statunitensi",
+            "Exchange Rate 1.0803",
+        ),
+        DocumentKind.STATEMENT,
+    )
+
+    rows = parse_statement(extracted, ParsingConfig())
+
+    assert len(rows) == 1
+    assert rows[0].transacted_on == date(2026, 12, 3)
+    assert rows[0].description == "FLOUR BAKERY CAFE CAMBRIDGE"
+    assert rows[0].original_amount is not None
+    assert rows[0].original_amount.amount == Decimal("21.65")
+    assert rows[0].original_amount.currency == "USD"
+    assert rows[0].billed_amount.amount == Decimal("20.54")
+
+
+def test_parse_account_activity_row_with_split_day_and_month() -> None:
+    extracted = extracted_document(
+        (
+            "10/12/26 American Express Account Activity",
+            "30 TAXI 25 PIACENZA 120,00 €",
+            "nov VIA CRISTOFORO POGGIALI",
+        ),
+        DocumentKind.STATEMENT,
+    )
+
+    rows = parse_statement(extracted, ParsingConfig())
+
+    assert len(rows) == 1
+    assert rows[0].transacted_on == date(2026, 11, 30)
+    assert rows[0].description == "TAXI 25 PIACENZA"
+    assert rows[0].billed_amount.amount == Decimal("120.00")

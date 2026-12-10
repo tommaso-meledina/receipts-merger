@@ -19,6 +19,8 @@ CURRENCIES = {
     "DOLLARO USA": "USD",
     "DOLLARI STATUNITENSI": "USD",
     "DOLLARO STATUNITENSE": "USD",
+    "DOLLARI": "USD",
+    "DOLLARO": "USD",
     "US DOLLARS": "USD",
     "US DOLLAR": "USD",
 }
@@ -39,17 +41,25 @@ LOCAL_DATE_PATTERN = re.compile(
 )
 MONTHS = {
     "jan": 1,
+    "gen": 1,
     "feb": 2,
     "mar": 3,
     "apr": 4,
     "may": 5,
+    "mag": 5,
     "jun": 6,
+    "giu": 6,
     "jul": 7,
+    "lug": 7,
     "aug": 8,
+    "ago": 8,
     "sep": 9,
+    "set": 9,
     "oct": 10,
+    "ott": 10,
     "nov": 11,
     "dec": 12,
+    "dic": 12,
 }
 DAY_MONTH_PATTERN = re.compile(
     r"\b(?P<day>\d{1,2})\s+(?P<month_name>[A-Za-z]{3,9})\s*,?\s*(?P<year>\d{4})\b",
@@ -57,6 +67,10 @@ DAY_MONTH_PATTERN = re.compile(
 )
 MONTH_DAY_PATTERN = re.compile(
     r"\b(?P<month_name>[A-Za-z]{3,9})\s+(?P<day>\d{1,2})\s*,?\s*(?P<year>\d{4})\b",
+    re.IGNORECASE,
+)
+DAY_MONTH_NO_YEAR_PATTERN = re.compile(
+    r"\b(?P<day>\d{1,2})\s+(?P<month_name>[A-Za-z]{3,9})\b",
     re.IGNORECASE,
 )
 
@@ -98,7 +112,11 @@ def parse_date(text: str, day_first: bool = True) -> date | None:
     return match.value if match else None
 
 
-def find_date(text: str, day_first: bool = True) -> DateMatch | None:
+def find_date(
+    text: str,
+    day_first: bool = True,
+    default_year: int | None = None,
+) -> DateMatch | None:
     if match := ISO_DATE_PATTERN.search(text):
         values = match.groupdict()
         value = _date(values["year"], values["month"], values["day"])
@@ -113,6 +131,10 @@ def find_date(text: str, day_first: bool = True) -> DateMatch | None:
         values = match.groupdict()
         month = MONTHS.get(values["month_name"][:3].casefold())
         value = _date(values["year"], str(month), values["day"]) if month else None
+    elif default_year is not None and (match := DAY_MONTH_NO_YEAR_PATTERN.search(text)):
+        values = match.groupdict()
+        month = MONTHS.get(values["month_name"][:3].casefold())
+        value = _date(str(default_year), str(month), values["day"]) if month else None
     else:
         return None
     return DateMatch(value, *match.span()) if value else None
@@ -156,7 +178,7 @@ def _make_line(words: list[Word]) -> TextLine:
 
 
 def _currency(token: str) -> str:
-    return CURRENCIES[token.upper() if token.isalpha() else token]
+    return CURRENCIES[token.upper()]
 
 
 def _decimal(value: str) -> Decimal:
