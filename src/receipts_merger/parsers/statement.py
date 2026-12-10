@@ -62,6 +62,7 @@ def parse_statement(
                 line_index + 1,
                 config.day_first,
                 statement_year,
+                config.default_statement_currency,
             )
             original_amount = original_amount or _original_amount(continuation_lines)
             if original_amount and (
@@ -145,10 +146,16 @@ def _continuation_lines(
     start: int,
     day_first: bool,
     default_year: int | None,
+    default_currency: str,
 ) -> tuple[TextLine, ...]:
     continuation: list[TextLine] = []
     for line_index in range(start, len(lines)):
-        if _transaction_date(lines, line_index, day_first, default_year):
+        date_match = _transaction_date(lines, line_index, day_first, default_year)
+        if (
+            date_match
+            and date_match.start <= 4
+            and find_money(lines[line_index].text, default_currency)
+        ):
             break
         continuation.append(lines[line_index])
     return tuple(continuation)

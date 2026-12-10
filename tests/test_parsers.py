@@ -89,6 +89,27 @@ def test_parse_receipt_uses_explicit_merchant_field() -> None:
     assert receipt.merchant == "Example Cafe"
 
 
+def test_parse_receipt_calculates_unreadable_total() -> None:
+    extracted = extracted_document(
+        (
+            "Example Cafe",
+            "Date 03/12/2026",
+            "Subtotal $18.50",
+            "1.30",
+            "Tax",
+            "Total unreadable",
+            "Tip 1.85",
+        ),
+        DocumentKind.RECEIPT,
+    )
+
+    receipt = parse_receipt(extracted, ParsingConfig())
+
+    assert receipt.total is not None
+    assert receipt.total.amount == Decimal("21.65")
+    assert receipt.total.currency == "USD"
+
+
 def test_parse_receipt_extracts_filename_merchant_hint() -> None:
     extracted = extracted_document(
         ("PERCORSO", "DA PIACENZA"),
@@ -161,6 +182,7 @@ def test_parse_account_activity_row_with_localized_short_date() -> None:
         (
             "10/12/26 American Express Account Activity",
             "3 dic FLOUR BAKERY CAFE CAMBRIDGE 20,54 €",
+            "Will appear on your 20 dic 2026 statement as FLOUR BAKERY CAFE",
             "FOREIGN TRANSACTION DETAILS",
             "Original Amount 21.65 Dollari Statunitensi",
             "Exchange Rate 1.0803",

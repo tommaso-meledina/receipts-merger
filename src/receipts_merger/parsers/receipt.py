@@ -16,6 +16,9 @@ TOTAL_LABEL = re.compile(
     r"\b(?:amount due|amount paid|charged|grand total|total|totale|gesamt)\b",
     re.IGNORECASE,
 )
+SUBTOTAL_LABEL = re.compile(r"\bsub[\s-]?total\b", re.IGNORECASE)
+TAX_LABEL = re.compile(r"\btax\b", re.IGNORECASE)
+TIP_LABEL = re.compile(r"\b(?:tip|gratuity)\b", re.IGNORECASE)
 NON_MERCHANT = re.compile(
     r"\b(?:invoice|receipt|order|tax|date|total|amount|payment|welcome|percorso)\b",
     re.IGNORECASE,
@@ -121,8 +124,73 @@ def _find_total(
         for money in find_money(line.text, currency)
     ]
     labelled = [candidate for candidate in candidates if TOTAL_LABEL.search(candidate[1].text)]
-    pool = labelled or candidates
-    return max(pool, key=lambda candidate: candidate[2].amount) if pool else None
+    if labelled:
+        return max(labelled, key=lambda candidate: candidate[2].amount)
+    if calculated := _calculated_total(page_lines, currency):
+        return calculated
+    return max(candidates, key=lambda candidate: candidate[2].amount) if candidates else None
+
+
+def _calculated_total(
+    page_lines: tuple[tuple[int, TextLine], ...],
+    currency: str | None,
+) -> tuple[int, TextLine, Money] | None:
+    if currency is None:
+        return None
+    subtotal = _labelled_money(page_lines, SUBTOTAL_LABEL, currency)
+    tip = _labelled_money(page_lines, TIP_LABEL, currency)
+    tax = _tax_money(page_lines, currency)
+    if subtotal is None or tip is None or tax is None:
+        return None
+    page_index, line, subtotal_money = subtotal
+    return (
+        page_index,
+        line,
+        Money(
+            amount=subtotal_money.amount + tax.amount + tip[2].amount,
+            currency=currency,
+        ),
+    )
+
+
+def _labelled_money(
+    page_lines: tuple[tuple[int, TextLine], ...],
+    label: re.Pattern[str],
+    currency: str,
+) -> tuple[int, TextLine, Money] | None:
+    for page_index, line in page_lines:
+        if label.search(line.text) and (money := _line_money(line, currency)):
+            return page_index, line, money
+    return None
+
+
+def _tax_money(
+    page_lines: tuple[tuple[int, TextLine], ...],
+    currency: str,
+) -> Money | None:
+    for index, (_, line) in enumerate(page_lines):
+        if not TAX_LABEL.search(line.text):
+            continue
+        if money := _line_money(line, currency):
+            return money
+        for adjacent_index in (index - 1, index + 1):
+            if not 0 <= adjacent_index < len(page_lines):
+                continue
+            adjacent = page_lines[adjacent_index][1]
+            if any(
+                label.search(adjacent.text) for label in (TOTAL_LABEL, SUBTOTAL_LABEL, TIP_LABEL)
+            ):
+                continue
+            if money := _line_money(adjacent, currency):
+                return money
+    return None
+
+
+def _line_money(line: TextLine, currency: str) -> Money | None:
+    matches = find_money(line.text, currency)
+    if not matches:
+        return None
+    return max((match.money for match in matches), key=lambda money: money.amount)
 
 
 def _is_merchant_candidate(line: TextLine, text: str | None = None) -> bool:
